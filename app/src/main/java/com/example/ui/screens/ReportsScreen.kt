@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.BillDebtType
 import com.example.domain.BudgetAlertLevel
 import com.example.domain.CategoryBudgetStatus
 import com.example.domain.MonthlyTrendPoint
@@ -68,6 +70,7 @@ fun ReportsScreen(
     val context = LocalContext.current
     val statusColors = LocalRawatKuStatusColors.current
     val summary = uiState.selectedMonthSummary
+    val billSummary = summary.billSummary
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -162,7 +165,77 @@ fun ReportsScreen(
             }
         }
 
-        // Active Budget Warning Banners
+        // Combined Overview Strip (clearly separating Perawatan vs Hutang & Tagihan)
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Ringkasan Keluar ${summary.monthDisplayName}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = formatRupiah(summary.combinedTotalSpent),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "Perawatan (${summary.monthLogs.size}x)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = formatRupiah(summary.totalSpent),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "Hutang & Tagihan (${billSummary.paymentCount}x)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = formatRupiah(billSummary.totalBillPaid),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Active Budget Warning Banners (Maintenance Budget Only — Separated!)
         if (summary.activeAlerts.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -204,7 +277,114 @@ fun ReportsScreen(
             }
         }
 
-        // Total Budget Progress Card
+        // Dedicated Separated Debt & Bill Monthly Report Card
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Hutang, Cicilan & Tagihan",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Dilaporkan terpisah dari anggaran servis",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "${billSummary.paymentCount}x bayar",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = formatRupiah(billSummary.totalBillPaid),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+
+                    BillDebtType.entries.forEach { type ->
+                        val amount = billSummary.paidByType[type] ?: 0L
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = type.labelId,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = formatRupiah(amount),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Total sisa hutang/cicilan aktif (${billSummary.activeDebtCount})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = formatRupiah(billSummary.totalActiveRemainingDebt),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Monthly Bill Payments List (if any)
+        if (billSummary.monthPayments.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Pembayaran Hutang & Tagihan (${billSummary.monthPayments.size})",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+            items(billSummary.monthPayments, key = { "rep_billpay_${it.id}" }) { payment ->
+                BillPaymentHistoryCard(
+                    payment = payment,
+                    onViewReceipt = onViewReceipt,
+                    showBillTitle = true
+                )
+            }
+        }
+
+        // Maintenance Budget Progress Card (Separated)
         item {
             Card(
                 shape = RoundedCornerShape(22.dp),
@@ -223,7 +403,7 @@ fun ReportsScreen(
                     ) {
                         Column {
                             Text(
-                                text = "Total Pengeluaran",
+                                text = "Anggaran Perawatan & Servis",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -301,7 +481,7 @@ fun ReportsScreen(
         // Category Budget Breakdown
         item {
             Text(
-                text = "Anggaran per Kategori",
+                text = "Anggaran Perawatan per Kategori",
                 style = MaterialTheme.typography.titleMedium
             )
         }
@@ -359,7 +539,7 @@ fun ReportsScreen(
         item {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Rincian Transaksi (${summary.monthLogs.size})",
+                text = "Rincian Transaksi Servis (${summary.monthLogs.size})",
                 style = MaterialTheme.typography.titleMedium
             )
         }
@@ -413,7 +593,7 @@ private fun SixMonthTrendCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Tren 6 Bulan Terakhir", style = MaterialTheme.typography.titleMedium)
+                Text("Tren Perawatan 6 Bulan", style = MaterialTheme.typography.titleMedium)
                 Text(
                     text = "Ketuk bulan",
                     style = MaterialTheme.typography.labelSmall,

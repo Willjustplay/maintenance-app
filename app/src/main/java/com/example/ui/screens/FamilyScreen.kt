@@ -24,11 +24,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -47,6 +50,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +64,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.calendar.CalendarSyncManager
+import com.example.calendar.DeviceCalendarInfo
 import com.example.reminder.ReminderNotificationHelper
 import com.example.ui.RawatKuUiState
 
@@ -70,6 +76,9 @@ fun FamilyScreen(
     onUpdateHousehold: (householdName: String, activeMember: String, members: List<String>) -> Unit,
     onUpdateReminders: (enabled: Boolean, days: List<Int>) -> Unit,
     onTriggerTestNotification: () -> Unit,
+    onUpdateCalendarSettings: (autoSync: Boolean, calendar: DeviceCalendarInfo?) -> Unit,
+    onSyncCalendarNow: (calendarId: Long?, calendarName: String?) -> Unit,
+    onExportCalendarIcs: ((Intent) -> Unit) -> Unit,
     onExportBackup: ((String) -> Unit) -> Unit,
     onImportBackup: (String) -> Unit,
     onShowMessage: (String) -> Unit,
@@ -83,7 +92,17 @@ fun FamilyScreen(
     var hasNotifPermission by remember {
         mutableStateOf(ReminderNotificationHelper.hasNotificationPermission(context))
     }
+    var hasCalendarPermission by remember {
+        mutableStateOf(CalendarSyncManager.hasCalendarPermissions(context))
+    }
+    var deviceCalendars by remember { mutableStateOf<List<DeviceCalendarInfo>>(emptyList()) }
     var showImportDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(hasCalendarPermission) {
+        if (hasCalendarPermission) {
+            deviceCalendars = CalendarSyncManager.listWritableCalendars(context)
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -95,6 +114,29 @@ fun FamilyScreen(
         )
     }
 
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = results.values.all { it }
+        hasCalendarPermission = granted || CalendarSyncManager.hasCalendarPermissions(context)
+        if (hasCalendarPermission) {
+            val loaded = CalendarSyncManager.listWritableCalendars(context)
+            deviceCalendars = loaded
+            val preferred = loaded.firstOrNull { it.isPrimary } ?: loaded.firstOrNull()
+            if (preferred != null) {
+                onUpdateCalendarSettings(true, preferred)
+            } else {
+                onShowMessage("Izin kalender aktif, tetapi belum ada akun kalender yang tersedia di perangkat")
+            }
+        } else {
+            onShowMessage("Izin kalender ditolak. Anda tetap bisa memakai tombol \"Ekspor .ics\" atau \"Ke Kalender\" per item.")
+        }
+    }
+
+    val activeCalendar = deviceCalendars.firstOrNull { it.id == settings.selectedCalendarId }
+        ?: deviceCalendars.firstOrNull { it.isPrimary }
+        ?: deviceCalendars.firstOrNull()
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
@@ -102,9 +144,173 @@ fun FamilyScreen(
     ) {
         item {
             Text(
-                text = "Keluarga & Pengingat",
+                text = "Keluarga, Kalender & Pengingat",
                 style = MaterialTheme.typography.headlineMedium
             )
+        }
+
+        // Calendar Integration Card (Featured for easy access!)
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.EventAvailable,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text("Hubungkan ke Kalender HP", style = MaterialTheme.typography.titleMedium)
+                            }
+                            Text(
+                                text = "Sinkronkan jadwal servis alat & jatuh tempo hutang/tagihan langsung ke Google Calendar atau Kalender perangkat.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.calendarAutoSync && hasCalendarPermission,
+                            onCheckedChange = { enabled ->
+                                if (enabled && !hasCalendarPermission) {
+                                    calendarPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.READ_CALENDAR,
+                                            Manifest.permission.WRITE_CALENDAR
+                                        )
+                                    )
+                                } else {
+                                    onUpdateCalendarSettings(enabled, activeCalendar)
+                                }
+                            },
+                            modifier = Modifier.testTag("calendar_autosync_switch")
+                        )
+                    }
+
+                    if (!hasCalendarPermission) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Izinkan akses kalender agar RawatKu bisa menyinkronkan semua jadwal otomatis tanpa duplikat.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        calendarPermissionLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.READ_CALENDAR,
+                                                Manifest.permission.WRITE_CALENDAR
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("request_calendar_permission_button")
+                                ) {
+                                    Text("Izinkan")
+                                }
+                            }
+                        }
+                    } else if (deviceCalendars.isNotEmpty()) {
+                        Text(
+                            text = "Pilih Kalender Tujuan:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            deviceCalendars.take(6).forEach { cal ->
+                                val selected = activeCalendar?.id == cal.id
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        onUpdateCalendarSettings(settings.calendarAutoSync, cal)
+                                    },
+                                    leadingIcon = if (selected) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    label = { Text(cal.displayName, maxLines = 1) }
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (!hasCalendarPermission) {
+                                    calendarPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.READ_CALENDAR,
+                                            Manifest.permission.WRITE_CALENDAR
+                                        )
+                                    )
+                                } else {
+                                    onSyncCalendarNow(activeCalendar?.id, activeCalendar?.displayName)
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("sync_calendar_now_button")
+                        ) {
+                            Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Sinkronkan")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onExportCalendarIcs { intent ->
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(intent, "Ekspor Jadwal Kalender (.ics)"))
+                                    }.onFailure {
+                                        onShowMessage("Tidak ada aplikasi untuk membuka file kalender (.ics)")
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("export_calendar_ics_button")
+                        ) {
+                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ekspor .ics")
+                        }
+                    }
+                }
+            }
         }
 
         // Visual Household Hero Banner
@@ -259,7 +465,7 @@ fun FamilyScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Notifikasi Pengingat Jatuh Tempo", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Pengingat harian otomatis sebelum jadwal servis tiba.",
+                                text = "Pengingat harian otomatis sebelum jadwal servis & tagihan/cicilan tiba.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -377,7 +583,7 @@ fun FamilyScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Data tersimpan aman di perangkat ini. Anda dapat membagikan cadangan jadwal, riwayat, dan anggaran ke ponsel pasangan atau keluarga kapan saja lewat tombol di bawah.",
+                                text = "Data tersimpan aman di perangkat ini. Anda dapat membagikan cadangan peralatan, jadwal servis, hutang/tagihan, riwayat bayar, dan anggaran ke ponsel keluarga kapan saja.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -435,14 +641,14 @@ fun FamilyScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Tempel teks cadangan JSON yang dibagikan dari RawatKu pasangan/keluarga. Data saat ini akan diganti dengan cadangan tersebut.",
+                        text = "Tempel teks cadangan JSON yang dibagikan dari RawatKu pasangan/keluarga (mendukung cadangan v1 & v2). Data saat ini akan diganti dengan cadangan tersebut.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = jsonInput,
                         onValueChange = { jsonInput = it },
-                        placeholder = { Text("{ \"version\": 1, ... }") },
+                        placeholder = { Text("{ \"version\": 2, ... }") },
                         minLines = 4,
                         maxLines = 8,
                         modifier = Modifier.fillMaxWidth()

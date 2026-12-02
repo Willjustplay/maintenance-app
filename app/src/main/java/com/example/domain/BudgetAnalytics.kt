@@ -1,5 +1,8 @@
 package com.example.domain
 
+import com.example.data.model.BillDebtEntity
+import com.example.data.model.BillDebtType
+import com.example.data.model.BillPaymentEntity
 import com.example.data.model.EquipmentCategory
 import com.example.data.model.EquipmentEntity
 import com.example.data.model.HouseholdSettingsEntity
@@ -21,7 +24,10 @@ data class HouseholdConfig(
     val monthlyTotalBudget: Long = 1_500_000L,
     val categoryBudgets: Map<EquipmentCategory, Long> = defaultCategoryBudgets(),
     val remindersEnabled: Boolean = true,
-    val reminderDays: List<Int> = listOf(7, 3, 1)
+    val reminderDays: List<Int> = listOf(7, 3, 1),
+    val calendarAutoSync: Boolean = false,
+    val selectedCalendarId: Long? = null,
+    val selectedCalendarName: String = ""
 ) {
     fun toEntity(): HouseholdSettingsEntity {
         val json = JSONObject()
@@ -34,7 +40,10 @@ data class HouseholdConfig(
             monthlyTotalBudget = monthlyTotalBudget.coerceAtLeast(0L),
             categoryBudgetsJson = json.toString(),
             remindersEnabled = remindersEnabled,
-            reminderDaysCsv = reminderDays.sortedDescending().joinToString(",")
+            reminderDaysCsv = reminderDays.sortedDescending().joinToString(","),
+            calendarAutoSync = calendarAutoSync,
+            selectedCalendarId = selectedCalendarId,
+            selectedCalendarName = selectedCalendarName
         )
     }
 
@@ -77,7 +86,10 @@ data class HouseholdConfig(
                 monthlyTotalBudget = entity.monthlyTotalBudget.coerceAtLeast(0L),
                 categoryBudgets = parsedBudgets,
                 remindersEnabled = entity.remindersEnabled,
-                reminderDays = reminderDays
+                reminderDays = reminderDays,
+                calendarAutoSync = entity.calendarAutoSync,
+                selectedCalendarId = entity.selectedCalendarId,
+                selectedCalendarName = entity.selectedCalendarName
             )
         }
     }
@@ -91,6 +103,45 @@ data class UpcomingTaskItem(
     val urgency: TaskUrgency,
     val kmRemaining: Int?
 )
+
+data class BillDebtSummary(
+    val bill: BillDebtEntity,
+    val type: BillDebtType,
+    val linkedEquipment: EquipmentEntity?,
+    val payments: List<BillPaymentEntity>,
+    val totalPaidAmount: Long,
+    val totalPaidCount: Int,
+    val targetTotalAmount: Long?,
+    val remainingAmount: Long?,
+    val remainingInstallments: Int?,
+    val progressRatio: Float,
+    val isPaidOff: Boolean,
+    val isPaidThisMonth: Boolean,
+    val daysRemaining: Int?,
+    val urgency: TaskUrgency?,
+    val estimatedPayoffLabel: String?
+)
+
+sealed interface AgendaItem {
+    val dueDateMillis: Long
+    val daysRemaining: Int
+    val urgency: TaskUrgency
+    val key: String
+
+    data class Maintenance(val item: UpcomingTaskItem) : AgendaItem {
+        override val dueDateMillis: Long get() = item.task.nextDueDateMillis
+        override val daysRemaining: Int get() = item.daysRemaining
+        override val urgency: TaskUrgency get() = item.urgency
+        override val key: String get() = "maint_${item.task.id}"
+    }
+
+    data class BillDebt(val summary: BillDebtSummary) : AgendaItem {
+        override val dueDateMillis: Long get() = summary.bill.nextDueDateMillis ?: Long.MAX_VALUE
+        override val daysRemaining: Int get() = summary.daysRemaining ?: Int.MAX_VALUE
+        override val urgency: TaskUrgency get() = summary.urgency ?: TaskUrgency.UPCOMING
+        override val key: String get() = "bill_${summary.bill.id}"
+    }
+}
 
 data class CategoryBudgetStatus(
     val category: EquipmentCategory,
@@ -121,6 +172,16 @@ data class EquipmentSpendItem(
     val serviceCount: Int
 )
 
+data class MonthlyBillReportSummary(
+    val yearMonth: String = currentYearMonth(),
+    val totalBillPaid: Long = 0L,
+    val paymentCount: Int = 0,
+    val paidByType: Map<BillDebtType, Long> = emptyMap(),
+    val totalActiveRemainingDebt: Long = 0L,
+    val activeDebtCount: Int = 0,
+    val monthPayments: List<BillPaymentEntity> = emptyList()
+)
+
 data class MonthlyReportSummary(
     val yearMonth: String,
     val monthDisplayName: String,
@@ -133,8 +194,11 @@ data class MonthlyReportSummary(
     val activeAlerts: List<BudgetAlertItem>,
     val sixMonthTrend: List<MonthlyTrendPoint>,
     val topEquipment: List<EquipmentSpendItem>,
-    val monthLogs: List<ServiceLogEntity>
-)
+    val monthLogs: List<ServiceLogEntity>,
+    val billSummary: MonthlyBillReportSummary = MonthlyBillReportSummary(yearMonth = yearMonth)
+) {
+    val combinedTotalSpent: Long get() = totalSpent + billSummary.totalBillPaid
+}
 
 object BudgetAnalytics {
 
@@ -176,10 +240,141 @@ object BudgetAnalytics {
         }.sortedWith(compareBy<UpcomingTaskItem> { it.daysRemaining }.thenBy { it.equipment.name })
     }
 
+    fun buildBillDebtSummaries(
+        bills: List<BillDebtEntity>,
+        payments: List<BillPaymentEntity>,
+        equipmentList: List<EquipmentEntity>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<BillDebtSummary> {
+        val equipmentMap = equipmentList.associateBy { it.id }
+        val paymentsByBill = payments.groupBy { it.billDebtId }
+        val curYm = yearMonthFromMillis(nowMillis)
+
+        return bills.map { bill ->
+            val type = BillDebtType.fromId(bill.type)
+            val billPayments = paymentsByBill[bill.id].orEmpty()
+                .sortedWith(compareByDescending<BillPaymentEntity> { it.paymentDateMillis }.thenByDescending { it.createdAtMillis })
+
+            val totalPaidAmount = bill.initialPaidAmount.coerceAtLeast(0L) + billPayments.sumOf { it.amount }
+            val totalPaidCount = bill.initialPaidCount.coerceAtLeast(0) + billPayments.size
+
+            val computedTotalTarget: Long? = when (type) {
+                BillDebtType.RECURRING_BILL -> null
+                BillDebtType.INSTALLMENT -> bill.totalAmount?.takeIf { it > 0L }
+                    ?: if (bill.totalInstallments != null && bill.totalInstallments > 0 && bill.installmentAmount > 0L) {
+                        bill.installmentAmount * bill.totalInstallments.toLong()
+                    } else null
+                BillDebtType.DEBT -> bill.totalAmount?.takeIf { it > 0L }
+            }
+
+            val remainingAmount = computedTotalTarget?.let { (it - totalPaidAmount).coerceAtLeast(0L) }
+            val remainingInstallments = bill.totalInstallments
+                ?.takeIf { it > 0 }
+                ?.let { (it - totalPaidCount).coerceAtLeast(0) }
+
+            val reachedAmountTarget = computedTotalTarget != null && totalPaidAmount >= computedTotalTarget
+            val reachedCountTarget = bill.totalInstallments != null &&
+                bill.totalInstallments > 0 &&
+                totalPaidCount >= bill.totalInstallments
+
+            val effectivePaidOff = if (type == BillDebtType.RECURRING_BILL) {
+                bill.isPaidOff
+            } else {
+                bill.isPaidOff || reachedAmountTarget || reachedCountTarget
+            }
+
+            val progressRatio = when {
+                type == BillDebtType.RECURRING_BILL -> 0f
+                effectivePaidOff -> 1f
+                computedTotalTarget != null && computedTotalTarget > 0L ->
+                    (totalPaidAmount.toFloat() / computedTotalTarget.toFloat()).coerceIn(0f, 1f)
+                bill.totalInstallments != null && bill.totalInstallments > 0 ->
+                    (totalPaidCount.toFloat() / bill.totalInstallments.toFloat()).coerceIn(0f, 1f)
+                else -> 0f
+            }
+
+            val isPaidThisMonth = billPayments.any { it.yearMonth == curYm }
+            val daysRemaining = if (!effectivePaidOff && bill.nextDueDateMillis != null) {
+                daysUntilDue(bill.nextDueDateMillis, nowMillis)
+            } else null
+            val urgency = daysRemaining?.let { urgencyForDays(it) }
+
+            val estimatedPayoff = if (!effectivePaidOff && type == BillDebtType.INSTALLMENT) {
+                formatEstimatedPayoffMonth(
+                    nextDueMillis = bill.nextDueDateMillis,
+                    remainingInstallments = remainingInstallments,
+                    intervalMonths = bill.intervalMonths.coerceAtLeast(1),
+                    preferredDayOfMonth = bill.dueDayOfMonth
+                )
+            } else null
+
+            BillDebtSummary(
+                bill = bill,
+                type = type,
+                linkedEquipment = bill.linkedEquipmentId?.let { equipmentMap[it] },
+                payments = billPayments,
+                totalPaidAmount = totalPaidAmount,
+                totalPaidCount = totalPaidCount,
+                targetTotalAmount = computedTotalTarget,
+                remainingAmount = remainingAmount,
+                remainingInstallments = remainingInstallments,
+                progressRatio = progressRatio,
+                isPaidOff = effectivePaidOff,
+                isPaidThisMonth = isPaidThisMonth,
+                daysRemaining = daysRemaining,
+                urgency = urgency,
+                estimatedPayoffLabel = estimatedPayoff
+            )
+        }.sortedWith(
+            compareBy<BillDebtSummary> { it.isPaidOff }
+                .thenBy { it.daysRemaining ?: Int.MAX_VALUE }
+                .thenBy { it.bill.title }
+        )
+    }
+
+    fun buildUnifiedAgenda(
+        upcomingTasks: List<UpcomingTaskItem>,
+        billSummaries: List<BillDebtSummary>
+    ): List<AgendaItem> {
+        val taskItems = upcomingTasks.map { AgendaItem.Maintenance(it) }
+        val billItems = billSummaries
+            .filter { !it.isPaidOff && it.bill.nextDueDateMillis != null }
+            .map { AgendaItem.BillDebt(it) }
+        return (taskItems + billItems).sortedWith(
+            compareBy<AgendaItem> { it.daysRemaining }.thenBy { it.dueDateMillis }
+        )
+    }
+
+    fun buildMonthlyBillSummary(
+        selectedYearMonth: String,
+        allPayments: List<BillPaymentEntity>,
+        billSummaries: List<BillDebtSummary>
+    ): MonthlyBillReportSummary {
+        val monthPayments = allPayments.filter { it.yearMonth == selectedYearMonth }
+        val totalPaid = monthPayments.sumOf { it.amount }
+        val byType = BillDebtType.entries.associateWith { type ->
+            monthPayments.filter { BillDebtType.fromId(it.billType) == type }.sumOf { it.amount }
+        }
+        val activeDebts = billSummaries.filter { !it.isPaidOff && it.remainingAmount != null && it.remainingAmount > 0L }
+        val remainingTotal = activeDebts.sumOf { it.remainingAmount ?: 0L }
+
+        return MonthlyBillReportSummary(
+            yearMonth = selectedYearMonth,
+            totalBillPaid = totalPaid,
+            paymentCount = monthPayments.size,
+            paidByType = byType,
+            totalActiveRemainingDebt = remainingTotal,
+            activeDebtCount = activeDebts.size,
+            monthPayments = monthPayments
+        )
+    }
+
     fun buildMonthlyReport(
         selectedYearMonth: String,
         allLogs: List<ServiceLogEntity>,
-        config: HouseholdConfig
+        config: HouseholdConfig,
+        allBillPayments: List<BillPaymentEntity> = emptyList(),
+        billSummaries: List<BillDebtSummary> = emptyList()
     ): MonthlyReportSummary {
         val monthLogs = allLogs.filter { it.yearMonth == selectedYearMonth }
         val totalSpent = monthLogs.sumOf { it.cost }
@@ -264,6 +459,8 @@ object BudgetAnalytics {
             }
             .sortedByDescending { it.totalSpent }
 
+        val billSummary = buildMonthlyBillSummary(selectedYearMonth, allBillPayments, billSummaries)
+
         return MonthlyReportSummary(
             yearMonth = selectedYearMonth,
             monthDisplayName = formatYearMonthDisplay(selectedYearMonth),
@@ -276,7 +473,8 @@ object BudgetAnalytics {
             activeAlerts = alerts,
             sixMonthTrend = sixMonthTrend,
             topEquipment = topEquipment,
-            monthLogs = monthLogs
+            monthLogs = monthLogs,
+            billSummary = billSummary
         )
     }
 }
