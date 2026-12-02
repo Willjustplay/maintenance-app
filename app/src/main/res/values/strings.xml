@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">RawatKu</string>
+    <string name="nav_home">Beranda</string>
+    <string name="nav_equipment">Alat</string>
+    <string name="nav_reports">Laporan</string>
+    <string name="nav_family">Keluarga</string>
+    <string name="action_add">Tambah</string>
+    <string name="action_log_service">Catat Servis</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_delete">Hapus</string>
+    <string name="action_share_report">Bagikan Laporan</string>
+    <string name="action_set_budget">Atur Anggaran</string>
+    <string name="reminder_channel_name">Pengingat Perawatan RawatKu</string>
+    <string name="reminder_channel_desc">Notifikasi pengingat sebelum jadwal servis peralatan rumah dan kendaraan jatuh tempo.</string>
+</resources>

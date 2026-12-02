@@ -1,0 +1,6 @@
+{
+  "name": "RawatKu",
+  "description": "Aplikasi pencatatan jadwal perawatan peralatan rumah tangga dan kendaraan bersama keluarga, lengkap dengan pengingat, riwayat servis, dan anggaran bulanan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
