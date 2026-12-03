@@ -21,16 +21,30 @@ class MaintenanceReminderReceiver : BroadcastReceiver() {
 
                 val equipment = dao.getAllEquipmentOnce()
                 val tasks = dao.getAllTasksOnce()
-                val upcoming = BudgetAnalytics.buildUpcomingTasks(equipment, tasks)
+                val bills = dao.getAllBillDebtsOnce()
+                val billPayments = dao.getAllBillPaymentsOnce()
+
+                val upcomingTasks = BudgetAnalytics.buildUpcomingTasks(equipment, tasks)
+                val billSummaries = BudgetAnalytics.buildBillDebtSummaries(bills, billPayments, equipment)
                 val maxLeadDays = config.reminderDays.maxOrNull() ?: 7
 
-                val dueToNotify = upcoming.filter { item ->
+                val dueTasks = upcomingTasks.filter { item ->
                     item.daysRemaining <= 0 ||
                         item.daysRemaining in config.reminderDays ||
                         item.daysRemaining <= item.task.reminderDaysBefore.coerceAtMost(maxLeadDays)
                 }
-                if (dueToNotify.isNotEmpty()) {
-                    ReminderNotificationHelper.showDueReminderNotification(context, dueToNotify)
+
+                val dueBills = billSummaries.filter { summary ->
+                    val days = summary.daysRemaining
+                    !summary.isPaidOff && days != null && (
+                        days <= 0 ||
+                            days in config.reminderDays ||
+                            days <= summary.bill.reminderDaysBefore.coerceAtMost(maxLeadDays)
+                        )
+                }
+
+                if (dueTasks.isNotEmpty() || dueBills.isNotEmpty()) {
+                    ReminderNotificationHelper.showDueReminderNotification(context, dueTasks, dueBills)
                 }
             } finally {
                 pendingResult.finish()

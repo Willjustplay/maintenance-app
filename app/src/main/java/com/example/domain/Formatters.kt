@@ -1,5 +1,6 @@
 package com.example.domain
 
+import com.example.data.model.BillDebtType
 import com.example.data.model.EquipmentCategory
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -8,7 +9,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
-private val IndonesianLocale = Locale("in", "ID")
+private val IndonesianLocale: Locale = Locale.Builder().setLanguage("in").setRegion("ID").build()
 
 const val DAY_MILLIS = 86_400_000L
 
@@ -55,6 +56,48 @@ fun formatDateShort(millis: Long): String {
 fun formatDateFull(millis: Long): String {
     val sdf = SimpleDateFormat("EEEE, d MMMM yyyy", IndonesianLocale)
     return sdf.format(Date(millis))
+}
+
+fun dayOfMonthFromMillis(millis: Long): Int {
+    val cal = Calendar.getInstance().apply { timeInMillis = millis }
+    return cal.get(Calendar.DAY_OF_MONTH)
+}
+
+/**
+ * Advances [baseMillis] by [monthsToAdd] calendar months while respecting [preferredDayOfMonth]
+ * (clamped to the last day of the target month, e.g., Jan 31 + 1 month -> Feb 28/29).
+ */
+fun advanceDueDateByMonths(
+    baseMillis: Long,
+    monthsToAdd: Int,
+    preferredDayOfMonth: Int? = null
+): Long {
+    val cal = Calendar.getInstance().apply {
+        timeInMillis = baseMillis
+        val targetDay = (preferredDayOfMonth ?: get(Calendar.DAY_OF_MONTH)).coerceIn(1, 31)
+        set(Calendar.DAY_OF_MONTH, 1)
+        add(Calendar.MONTH, monthsToAdd.coerceAtLeast(1))
+        val maxDay = getActualMaximum(Calendar.DAY_OF_MONTH)
+        set(Calendar.DAY_OF_MONTH, targetDay.coerceAtMost(maxDay))
+    }
+    return cal.timeInMillis
+}
+
+fun formatEstimatedPayoffMonth(
+    nextDueMillis: Long?,
+    remainingInstallments: Int?,
+    intervalMonths: Int,
+    preferredDayOfMonth: Int? = null
+): String? {
+    if (nextDueMillis == null || remainingInstallments == null || remainingInstallments <= 0) return null
+    val monthsAhead = (remainingInstallments - 1) * intervalMonths.coerceAtLeast(1)
+    val finalMillis = if (monthsAhead == 0) {
+        nextDueMillis
+    } else {
+        advanceDueDateByMonths(nextDueMillis, monthsAhead, preferredDayOfMonth)
+    }
+    val sdf = SimpleDateFormat("MMMM yyyy", IndonesianLocale)
+    return sdf.format(Date(finalMillis)).replaceFirstChar { it.titlecase(IndonesianLocale) }
 }
 
 fun yearMonthFromMillis(millis: Long): String {
@@ -152,23 +195,44 @@ fun formatIntervalLabel(intervalDays: Int, intervalKm: Int?): String {
     }
 }
 
+fun formatBillCycleLabel(intervalMonths: Int, dueDayOfMonth: Int?): String {
+    val freq = when {
+        intervalMonths <= 0 -> "Fleksibel"
+        intervalMonths == 1 -> "Bulanan"
+        intervalMonths == 12 -> "Tahunan"
+        else -> "Tiap $intervalMonths bulan"
+    }
+    return if (dueDayOfMonth != null && intervalMonths > 0) {
+        "$freq · tgl $dueDayOfMonth"
+    } else {
+        freq
+    }
+}
+
 fun buildShareableMonthlyReportText(
     householdName: String,
     summary: MonthlyReportSummary
 ): String {
     val sb = StringBuilder()
-    sb.appendLine("Laporan Perawatan $householdName")
+    val billSummary = summary.billSummary
+    val grandTotal = summary.totalSpent + billSummary.totalBillPaid
+
+    sb.appendLine("Laporan Rumah Tangga $householdName")
     sb.appendLine("Periode: ${summary.monthDisplayName}")
     sb.appendLine("------------------------------")
-    sb.appendLine("Total Biaya: ${formatRupiah(summary.totalSpent)}")
-    sb.appendLine("Target Anggaran: ${formatRupiah(summary.totalBudget)}")
+    sb.appendLine("Total Pengeluaran Gabungan: ${formatRupiah(grandTotal)}")
+    sb.appendLine("• Perawatan & Servis: ${formatRupiah(summary.totalSpent)} (${summary.monthLogs.size}x)")
+    sb.appendLine("• Hutang & Tagihan: ${formatRupiah(billSummary.totalBillPaid)} (${billSummary.paymentCount}x)")
+    sb.appendLine()
+    sb.appendLine("Anggaran Perawatan:")
+    sb.appendLine("Target: ${formatRupiah(summary.totalBudget)}")
     if (summary.remaining >= 0) {
         sb.appendLine("Sisa Anggaran: ${formatRupiah(summary.remaining)}")
     } else {
         sb.appendLine("Melebihi Anggaran: ${formatRupiah(abs(summary.remaining))}")
     }
     sb.appendLine()
-    sb.appendLine("Rincian per Kategori:")
+    sb.appendLine("Rincian Perawatan per Kategori:")
     summary.categoryStatuses.forEach { cat ->
         if (cat.spent > 0 || cat.budget > 0) {
             val pct = if (cat.budget > 0) "${(cat.ratio * 100).toInt()}%" else "-"
@@ -181,6 +245,23 @@ fun buildShareableMonthlyReportText(
         summary.monthLogs.forEach { log ->
             val kmInfo = log.odometerKm?.let { " | ${formatKm(it)}" } ?: ""
             sb.appendLine("• ${formatDateShort(log.serviceDateMillis)} - ${log.equipmentName} (${log.taskTitle}): ${formatRupiah(log.cost)}$kmInfo [${log.performedByName}]")
+        }
+    }
+    if (billSummary.monthPayments.isNotEmpty() || billSummary.totalActiveRemainingDebt > 0L) {
+        sb.appendLine()
+        sb.appendLine("Ringkasan Hutang & Tagihan:")
+        BillDebtType.entries.forEach { type ->
+            val paid = billSummary.paidByType[type] ?: 0L
+            if (paid > 0L) {
+                sb.appendLine("- ${type.labelId}: ${formatRupiah(paid)}")
+            }
+        }
+        if (billSummary.totalActiveRemainingDebt > 0L) {
+            sb.appendLine("- Total Sisa Hutang/Cicilan Aktif: ${formatRupiah(billSummary.totalActiveRemainingDebt)}")
+        }
+        billSummary.monthPayments.forEach { p ->
+            val keInfo = p.installmentNumber?.let { " (ke-$it)" } ?: ""
+            sb.appendLine("• ${formatDateShort(p.paymentDateMillis)} - ${p.billTitle}$keInfo: ${formatRupiah(p.amount)} [${p.paymentMethod} · ${p.performedByName}]")
         }
     }
     sb.appendLine()

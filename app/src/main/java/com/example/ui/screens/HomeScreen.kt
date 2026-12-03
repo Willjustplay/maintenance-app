@@ -24,8 +24,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -37,7 +43,11 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,20 +59,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.domain.AgendaItem
+import com.example.domain.BillDebtSummary
 import com.example.domain.BudgetAlertLevel
 import com.example.domain.UpcomingTaskItem
+import com.example.domain.formatDateFull
 import com.example.domain.formatDateShort
 import com.example.domain.formatKm
 import com.example.domain.formatRupiah
+import com.example.domain.formatRupiahCompact
+import com.example.domain.startOfDayMillis
+import com.example.domain.yearMonthFromMillis
+import com.example.ui.HomeAgendaTypeFilter
 import com.example.ui.HomeUrgencyFilter
+import com.example.ui.HomeViewMode
 import com.example.ui.RawatKuUiState
+import com.example.ui.components.BillProgressBar
+import com.example.ui.components.BillTypeIconBadge
 import com.example.ui.components.BudgetProgressBar
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.EmptyScheduleArtworkCard
+import com.example.ui.components.InteractiveMonthCalendarCard
 import com.example.ui.components.UrgencyPill
 import com.example.ui.theme.LocalRawatKuStatusColors
 import kotlin.math.abs
@@ -71,16 +93,37 @@ import kotlin.math.abs
 fun HomeScreen(
     uiState: RawatKuUiState,
     onSelectFilter: (HomeUrgencyFilter) -> Unit,
+    onSelectTypeFilter: (HomeAgendaTypeFilter) -> Unit,
+    onSelectViewMode: (HomeViewMode) -> Unit,
+    onShiftCalendarMonth: (Int) -> Unit,
+    onSelectCalendarDay: (Long) -> Unit,
     onSwitchMember: (String) -> Unit,
     onOpenReports: () -> Unit,
+    onOpenBillsTab: () -> Unit,
+    onOpenCalendarSettings: () -> Unit,
     onAddEquipment: () -> Unit,
+    onAddBillDebt: () -> Unit,
     onOpenEquipmentDetail: (Long) -> Unit,
+    onOpenBillDetail: (Long) -> Unit,
     onQuickLogTask: (UpcomingTaskItem) -> Unit,
+    onQuickPayBill: (BillDebtSummary) -> Unit,
+    onAddTaskToCalendar: (UpcomingTaskItem) -> Unit,
+    onAddBillToCalendar: (BillDebtSummary) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val statusColors = LocalRawatKuStatusColors.current
     val summary = uiState.currentMonthSummary
+    val billSummary = summary.billSummary
     var memberMenuExpanded by remember { mutableStateOf(false) }
+
+    val calendarDayAgenda = remember(uiState.unifiedAgenda, uiState.calendarYearMonth, uiState.selectedCalendarDayMillis) {
+        val selectedDay = uiState.selectedCalendarDayMillis
+        if (selectedDay != null) {
+            uiState.unifiedAgenda.filter { startOfDayMillis(it.dueDateMillis) == selectedDay }
+        } else {
+            uiState.unifiedAgenda.filter { yearMonthFromMillis(it.dueDateMillis) == uiState.calendarYearMonth }
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -101,7 +144,7 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Jadwal Perawatan",
+                        text = "Beranda RawatKu",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -113,7 +156,7 @@ fun HomeScreen(
                         shape = RoundedCornerShape(999.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
                         modifier = Modifier
-                            .height(48.dp)
+                            .height(44.dp)
                             .testTag("active_member_chip")
                     ) {
                         Row(
@@ -154,7 +197,46 @@ fun HomeScreen(
             }
         }
 
-        // Monthly Budget Snapshot Card
+        // Quick Action Row — 1-tap access for simplest daily use
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickActionTile(
+                    icon = Icons.Filled.Add,
+                    label = "Alat",
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    onClick = onAddEquipment,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_quick_add_equipment")
+                )
+                QuickActionTile(
+                    icon = Icons.Filled.CreditCard,
+                    label = "Hutang/Tagihan",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    onClick = onAddBillDebt,
+                    modifier = Modifier
+                        .weight(1.25f)
+                        .testTag("home_quick_add_bill")
+                )
+                QuickActionTile(
+                    icon = Icons.Filled.EventAvailable,
+                    label = if (uiState.settings.calendarAutoSync) "Kalender ✓" else "Kalender HP",
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    onClick = onOpenCalendarSettings,
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .testTag("home_quick_calendar_sync")
+                )
+            }
+        }
+
+        // Separated Dual Monthly Financial Snapshot Card
         item {
             val gradientBrush = Brush.linearGradient(
                 colors = listOf(
@@ -176,7 +258,7 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(gradientBrush)
-                            .padding(horizontal = 18.dp, vertical = 16.dp)
+                            .padding(horizontal = 18.dp, vertical = 14.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -185,11 +267,11 @@ fun HomeScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Biaya ${summary.monthDisplayName}",
+                                    text = "Perawatan ${summary.monthDisplayName}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                                 )
-                                Spacer(Modifier.height(4.dp))
+                                Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = formatRupiah(summary.totalSpent),
                                     style = MaterialTheme.typography.headlineMedium,
@@ -237,7 +319,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Anggaran: ${formatRupiah(summary.totalBudget)}",
+                                text = "Anggaran Servis: ${formatRupiah(summary.totalBudget)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -255,6 +337,51 @@ fun HomeScreen(
                                     BudgetAlertLevel.SAFE -> MaterialTheme.colorScheme.primary
                                 }
                             )
+                        }
+
+                        // Separated Debt & Bill Strip
+                        Surface(
+                            onClick = onOpenBillsTab,
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Hutang & Tagihan (Terpisah)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                    )
+                                    Text(
+                                        text = "Bayar bln ini: ${formatRupiah(billSummary.totalBillPaid)} (${billSummary.paymentCount}x)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                                if (uiState.totalActiveRemainingDebt > 0L) {
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = "Sisa Hutang",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                        )
+                                        Text(
+                                            text = formatRupiahCompact(uiState.totalActiveRemainingDebt),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         AnimatedVisibility(visible = summary.activeAlerts.isNotEmpty()) {
@@ -292,7 +419,7 @@ fun HomeScreen(
             }
         }
 
-        // Urgency Quick Stat Strip
+        // Urgency Quick Stat Strip (Unified across Servis + Hutang/Tagihan)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -303,8 +430,9 @@ fun HomeScreen(
                     label = "Terlambat",
                     bg = statusColors.urgentBg,
                     fg = statusColors.urgentFg,
-                    selected = uiState.homeFilter == HomeUrgencyFilter.OVERDUE,
+                    selected = uiState.homeViewMode == HomeViewMode.LIST && uiState.homeFilter == HomeUrgencyFilter.OVERDUE,
                     onClick = {
+                        onSelectViewMode(HomeViewMode.LIST)
                         onSelectFilter(
                             if (uiState.homeFilter == HomeUrgencyFilter.OVERDUE) HomeUrgencyFilter.ALL
                             else HomeUrgencyFilter.OVERDUE
@@ -317,8 +445,9 @@ fun HomeScreen(
                     label = "≤ 7 Hari",
                     bg = statusColors.warningBg,
                     fg = statusColors.warningFg,
-                    selected = uiState.homeFilter == HomeUrgencyFilter.DUE_SOON,
+                    selected = uiState.homeViewMode == HomeViewMode.LIST && uiState.homeFilter == HomeUrgencyFilter.DUE_SOON,
                     onClick = {
+                        onSelectViewMode(HomeViewMode.LIST)
                         onSelectFilter(
                             if (uiState.homeFilter == HomeUrgencyFilter.DUE_SOON) HomeUrgencyFilter.ALL
                             else HomeUrgencyFilter.DUE_SOON
@@ -331,8 +460,9 @@ fun HomeScreen(
                     label = "Terjadwal",
                     bg = statusColors.safeBg,
                     fg = statusColors.safeFg,
-                    selected = uiState.homeFilter == HomeUrgencyFilter.UPCOMING,
+                    selected = uiState.homeViewMode == HomeViewMode.LIST && uiState.homeFilter == HomeUrgencyFilter.UPCOMING,
                     onClick = {
+                        onSelectViewMode(HomeViewMode.LIST)
                         onSelectFilter(
                             if (uiState.homeFilter == HomeUrgencyFilter.UPCOMING) HomeUrgencyFilter.ALL
                             else HomeUrgencyFilter.UPCOMING
@@ -343,88 +473,272 @@ fun HomeScreen(
             }
         }
 
-        // Filter Chips
+        // Agenda Header + View Switcher (Daftar | Kalender)
         item {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                HomeUrgencyFilter.entries.forEach { filter ->
-                    FilterChip(
-                        selected = uiState.homeFilter == filter,
-                        onClick = { onSelectFilter(filter) },
-                        label = { Text(filter.label) },
-                        modifier = Modifier.testTag("home_filter_${filter.name.lowercase()}")
-                    )
+                Text(
+                    text = "Agenda & Jatuh Tempo",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                SingleChoiceSegmentedButtonRow {
+                    SegmentedButton(
+                        selected = uiState.homeViewMode == HomeViewMode.LIST,
+                        onClick = { onSelectViewMode(HomeViewMode.LIST) },
+                        shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        icon = {},
+                        modifier = Modifier.testTag("home_mode_list")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ViewList, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text("Daftar")
+                        }
+                    }
+                    SegmentedButton(
+                        selected = uiState.homeViewMode == HomeViewMode.CALENDAR,
+                        onClick = { onSelectViewMode(HomeViewMode.CALENDAR) },
+                        shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        icon = {},
+                        modifier = Modifier.testTag("home_mode_calendar")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text("Kalender")
+                        }
+                    }
                 }
             }
         }
 
-        // Upcoming Maintenance List or Empty State
-        if (uiState.upcomingTasks.isEmpty()) {
+        if (uiState.homeViewMode == HomeViewMode.CALENDAR) {
             item {
-                EmptyScheduleArtworkCard(
-                    title = "Belum Ada Jadwal Perawatan",
-                    subtitle = "Mulai catat AC, motor, mesin cuci, atau alat rumah lainnya agar tidak terlewat tanggal servis dan biaya bulanan tetap terkendali.",
-                    actionLabel = "Tambah Alat Pertama",
-                    actionTestTag = "empty_add_equipment_button",
-                    onAction = onAddEquipment
+                InteractiveMonthCalendarCard(
+                    yearMonth = uiState.calendarYearMonth,
+                    selectedDayMillis = uiState.selectedCalendarDayMillis,
+                    agendaItems = uiState.unifiedAgenda,
+                    onShiftMonth = onShiftCalendarMonth,
+                    onSelectDay = onSelectCalendarDay
                 )
             }
-        } else if (uiState.filteredUpcomingTasks.isEmpty()) {
+
             item {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                val heading = uiState.selectedCalendarDayMillis?.let {
+                    "Jadwal ${formatDateFull(it)} (${calendarDayAgenda.size})"
+                } ?: "Semua Jadwal Bulan Ini (${calendarDayAgenda.size})"
+                Text(
+                    text = heading,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (calendarDayAgenda.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(statusColors.safeBg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = null,
-                                tint = statusColors.safeFg
-                            )
-                        }
                         Text(
-                            text = "Semua aman pada filter ini",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = "Tidak ada jadwal perawatan di kategori \"${uiState.homeFilter.label}\".",
+                            text = if (uiState.selectedCalendarDayMillis != null) {
+                                "Tidak ada jadwal servis atau tagihan pada tanggal ini."
+                            } else {
+                                "Belum ada jadwal servis atau tagihan jatuh tempo pada bulan ini."
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            } else {
+                items(calendarDayAgenda, key = { "cal_${it.key}" }) { agenda ->
+                    AgendaItemCard(
+                        agenda = agenda,
+                        onOpenEquipmentDetail = onOpenEquipmentDetail,
+                        onOpenBillDetail = onOpenBillDetail,
+                        onQuickLogTask = onQuickLogTask,
+                        onQuickPayBill = onQuickPayBill,
+                        onAddTaskToCalendar = onAddTaskToCalendar,
+                        onAddBillToCalendar = onAddBillToCalendar
+                    )
+                }
+            }
+        } else {
+            // List Mode Filter Chips (Type + Urgency)
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HomeAgendaTypeFilter.entries.forEach { typeFilter ->
+                        FilterChip(
+                            selected = uiState.homeTypeFilter == typeFilter,
+                            onClick = { onSelectTypeFilter(typeFilter) },
+                            label = { Text(typeFilter.label) }
+                        )
+                    }
+                    HomeUrgencyFilter.entries.filter { it != HomeUrgencyFilter.ALL }.forEach { urgencyFilter ->
+                        FilterChip(
+                            selected = uiState.homeFilter == urgencyFilter,
+                            onClick = {
+                                onSelectFilter(
+                                    if (uiState.homeFilter == urgencyFilter) HomeUrgencyFilter.ALL else urgencyFilter
+                                )
+                            },
+                            label = { Text(urgencyFilter.label) },
+                            modifier = Modifier.testTag("home_filter_${urgencyFilter.name.lowercase()}")
                         )
                     }
                 }
             }
-        } else {
-            items(
-                items = uiState.filteredUpcomingTasks,
-                key = { it.task.id }
-            ) { item ->
-                UpcomingTaskCard(
-                    item = item,
-                    onClickCard = { onOpenEquipmentDetail(item.equipment.id) },
-                    onQuickLog = { onQuickLogTask(item) }
-                )
+
+            if (uiState.unifiedAgenda.isEmpty()) {
+                item {
+                    EmptyScheduleArtworkCard(
+                        title = "Belum Ada Jadwal atau Tagihan",
+                        subtitle = "Tambahkan AC, motor, cicilan, atau tagihan rutin agar semua jatuh tempo terlihat jelas di Beranda dan tersambung ke kalender Anda.",
+                        actionLabel = "Tambah Alat Pertama",
+                        actionTestTag = "empty_add_equipment_button",
+                        onAction = onAddEquipment
+                    )
+                }
+            } else if (uiState.filteredAgenda.isEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(statusColors.safeBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = statusColors.safeFg
+                                )
+                            }
+                            Text(
+                                text = "Semua aman pada filter ini",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Tidak ada jadwal di kategori yang dipilih.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(
+                    items = uiState.filteredAgenda,
+                    key = { it.key }
+                ) { agenda ->
+                    AgendaItemCard(
+                        agenda = agenda,
+                        onOpenEquipmentDetail = onOpenEquipmentDetail,
+                        onOpenBillDetail = onOpenBillDetail,
+                        onQuickLogTask = onQuickLogTask,
+                        onQuickPayBill = onQuickPayBill,
+                        onAddTaskToCalendar = onAddTaskToCalendar,
+                        onAddBillToCalendar = onAddBillToCalendar
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    icon: ImageVector,
+    label: String,
+    containerColor: androidx.compose.ui.graphics.Color,
+    contentColor: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        modifier = modifier.height(48.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(17.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun AgendaItemCard(
+    agenda: AgendaItem,
+    onOpenEquipmentDetail: (Long) -> Unit,
+    onOpenBillDetail: (Long) -> Unit,
+    onQuickLogTask: (UpcomingTaskItem) -> Unit,
+    onQuickPayBill: (BillDebtSummary) -> Unit,
+    onAddTaskToCalendar: (UpcomingTaskItem) -> Unit,
+    onAddBillToCalendar: (BillDebtSummary) -> Unit
+) {
+    when (agenda) {
+        is AgendaItem.Maintenance -> UpcomingTaskCard(
+            item = agenda.item,
+            onClickCard = { onOpenEquipmentDetail(agenda.item.equipment.id) },
+            onQuickLog = { onQuickLogTask(agenda.item) },
+            onAddToCalendar = { onAddTaskToCalendar(agenda.item) }
+        )
+
+        is AgendaItem.BillDebt -> HomeBillAgendaCard(
+            summary = agenda.summary,
+            onClickCard = { onOpenBillDetail(agenda.summary.bill.id) },
+            onQuickPay = { onQuickPayBill(agenda.summary) },
+            onAddToCalendar = { onAddBillToCalendar(agenda.summary) }
+        )
     }
 }
 
@@ -440,7 +754,7 @@ private fun StatusMetricCard(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(78.dp),
+        modifier = modifier.height(74.dp),
         shape = RoundedCornerShape(18.dp),
         color = bg,
         border = if (selected) BorderStroke(2.dp, fg) else null
@@ -471,7 +785,8 @@ private fun StatusMetricCard(
 private fun UpcomingTaskCard(
     item: UpcomingTaskItem,
     onClickCard: () -> Unit,
-    onQuickLog: () -> Unit
+    onQuickLog: () -> Unit,
+    onAddToCalendar: () -> Unit
 ) {
     Card(
         modifier = Modifier
@@ -486,7 +801,7 @@ private fun UpcomingTaskCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -504,13 +819,14 @@ private fun UpcomingTaskCard(
                     )
                     Text(
                         text = buildString {
+                            append("Servis · ")
                             append(item.task.title)
                             if (item.equipment.brandOrLocation.isNotBlank()) {
                                 append(" · ")
                                 append(item.equipment.brandOrLocation)
                             }
                         },
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -527,7 +843,7 @@ private fun UpcomingTaskCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -539,7 +855,7 @@ private fun UpcomingTaskCard(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "Target: ${formatDateShort(item.task.nextDueDateMillis)}",
+                            text = formatDateShort(item.task.nextDueDateMillis),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -556,42 +872,187 @@ private fun UpcomingTaskCard(
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "Target KM: ${formatKm(item.task.nextDueKm)}",
+                                text = "Target ${formatKm(item.task.nextDueKm)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.secondary
                             )
                         }
                     } else if (item.task.estimatedCost > 0L) {
                         Text(
-                            text = "Estimasi: ${formatRupiah(item.task.estimatedCost)}",
+                            text = "Est. ${formatRupiah(item.task.estimatedCost)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                Button(
-                    onClick = onQuickLog,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ),
-                    modifier = Modifier
-                        .height(44.dp)
-                        .testTag("quick_log_button_${item.task.id}")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.CheckCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
+                    IconButton(
+                        onClick = onAddToCalendar,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CalendarMonth,
+                            contentDescription = "Tambah ke Kalender HP",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Button(
+                        onClick = onQuickLog,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier
+                            .height(40.dp)
+                            .testTag("quick_log_button_${item.task.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Servis",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeBillAgendaCard(
+    summary: BillDebtSummary,
+    onClickCard: () -> Unit,
+    onQuickPay: () -> Unit,
+    onAddToCalendar: () -> Unit
+) {
+    val bill = summary.bill
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClickCard)
+            .testTag("home_bill_card_${bill.id}"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                BillTypeIconBadge(type = summary.type, isPaidOff = summary.isPaidOff)
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Catat Servis",
-                        style = MaterialTheme.typography.labelLarge
+                        text = bill.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    val countPart = if (bill.totalInstallments != null) {
+                        "${summary.totalPaidCount}/${bill.totalInstallments}x bayar"
+                    } else {
+                        "${summary.totalPaidCount}x bayar"
+                    }
+                    Text(
+                        text = "${summary.type.shortLabel} · Sudah ${formatRupiah(summary.totalPaidAmount)} ($countPart)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (summary.urgency != null && summary.daysRemaining != null) {
+                    UrgencyPill(urgency = summary.urgency, daysRemaining = summary.daysRemaining)
+                }
+            }
+
+            if (summary.targetTotalAmount != null) {
+                BillProgressBar(ratio = summary.progressRatio, isPaidOff = summary.isPaidOff)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    bill.nextDueDateMillis?.let { due ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CalendarToday,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = formatDateShort(due),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (bill.installmentAmount > 0L) {
+                        Text(
+                            text = "Bayar: ${formatRupiah(bill.installmentAmount)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = onAddToCalendar,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CalendarMonth,
+                            contentDescription = "Tambah ke Kalender HP",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Button(
+                        onClick = onQuickPay,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ),
+                        modifier = Modifier
+                            .height(40.dp)
+                            .testTag("home_quick_pay_${bill.id}")
+                    ) {
+                        Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Bayar", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }

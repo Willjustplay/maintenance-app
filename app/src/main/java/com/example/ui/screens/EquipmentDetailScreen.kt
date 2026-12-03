@@ -19,11 +19,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -58,12 +60,15 @@ import com.example.data.model.EquipmentCategory
 import com.example.data.model.EquipmentEntity
 import com.example.data.model.MaintenanceTaskEntity
 import com.example.data.model.ServiceLogEntity
+import com.example.domain.BillDebtSummary
 import com.example.domain.daysUntilDue
 import com.example.domain.formatDateShort
 import com.example.domain.formatIntervalLabel
 import com.example.domain.formatKm
 import com.example.domain.formatRupiah
 import com.example.domain.urgencyForDays
+import com.example.ui.components.BillProgressBar
+import com.example.ui.components.BillTypeIconBadge
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.UrgencyPill
 import java.io.File
@@ -74,6 +79,7 @@ fun EquipmentDetailScreen(
     equipment: EquipmentEntity,
     tasks: List<MaintenanceTaskEntity>,
     logs: List<ServiceLogEntity>,
+    linkedBills: List<BillDebtSummary> = emptyList(),
     onBack: () -> Unit,
     onEditEquipment: () -> Unit,
     onDeleteEquipment: () -> Unit,
@@ -81,6 +87,9 @@ fun EquipmentDetailScreen(
     onEditTask: (MaintenanceTaskEntity) -> Unit,
     onDeleteTask: (MaintenanceTaskEntity) -> Unit,
     onLogTaskService: (MaintenanceTaskEntity?) -> Unit,
+    onAddTaskToCalendar: (MaintenanceTaskEntity) -> Unit = {},
+    onAddLinkedBill: () -> Unit = {},
+    onOpenLinkedBill: (Long) -> Unit = {},
     onDeleteLog: (ServiceLogEntity) -> Unit,
     onViewReceipt: (String) -> Unit
 ) {
@@ -188,13 +197,14 @@ fun EquipmentDetailScreen(
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
                                     Text(
-                                        text = "Total Biaya",
+                                        text = "Total Biaya Servis",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                     Text(
                                         text = formatRupiah(totalSpend),
                                         style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                 }
@@ -206,17 +216,85 @@ fun EquipmentDetailScreen(
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
                                     Text(
-                                        text = if (equipment.currentOdometerKm != null) "Odometer" else "Total Servis",
+                                        text = if (equipment.currentOdometerKm != null) "Odometer · Servis" else "Sudah Servis",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = equipment.currentOdometerKm?.let { formatKm(it) }
+                                        text = equipment.currentOdometerKm?.let { "${formatKm(it)} · ${logs.size}x" }
                                             ?: "${logs.size} kali",
                                         style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Section: Linked Installments / Debts / Bills for this Equipment
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Cicilan & Tagihan Alat Ini (${linkedBills.size})",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    TextButton(onClick = onAddLinkedBill) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Tambah Cicilan")
+                    }
+                }
+            }
+
+            if (linkedBills.isNotEmpty()) {
+                items(linkedBills, key = { "linked_bill_${it.bill.id}" }) { billSummary ->
+                    Card(
+                        onClick = { onOpenLinkedBill(billSummary.bill.id) },
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                BillTypeIconBadge(type = billSummary.type, isPaidOff = billSummary.isPaidOff)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(billSummary.bill.title, style = MaterialTheme.typography.titleSmall)
+                                    val countText = if (billSummary.bill.totalInstallments != null) {
+                                        "${billSummary.totalPaidCount}/${billSummary.bill.totalInstallments} kali"
+                                    } else {
+                                        "${billSummary.totalPaidCount} kali bayar"
+                                    }
+                                    Text(
+                                        text = "Sudah bayar ${formatRupiah(billSummary.totalPaidAmount)} · $countText",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (billSummary.targetTotalAmount != null) {
+                                BillProgressBar(
+                                    ratio = billSummary.progressRatio,
+                                    isPaidOff = billSummary.isPaidOff
+                                )
                             }
                         }
                     }
@@ -298,7 +376,7 @@ fun EquipmentDetailScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Jatuh tempo: ${formatDateShort(task.nextDueDateMillis)}",
                                         style = MaterialTheme.typography.bodySmall,
@@ -320,6 +398,14 @@ fun EquipmentDetailScreen(
                                     }
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { onAddTaskToCalendar(task) }) {
+                                        Icon(
+                                            Icons.Filled.CalendarMonth,
+                                            contentDescription = "Tambah ke Kalender HP",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                     IconButton(onClick = { onEditTask(task) }) {
                                         Icon(Icons.Filled.Edit, contentDescription = "Ubah jadwal", modifier = Modifier.size(20.dp))
                                     }
@@ -409,7 +495,7 @@ fun EquipmentDetailScreen(
         AlertDialog(
             onDismissRequest = { confirmDeleteEquipment = false },
             title = { Text("Hapus ${equipment.name}?") },
-            text = { Text("Semua jadwal perawatan dan riwayat servis untuk peralatan ini akan ikut terhapus.") },
+            text = { Text("Semua jadwal perawatan dan riwayat servis untuk peralatan ini akan ikut terhapus. Data cicilan terkait akan tetap tersimpan tanpa tautan alat.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -528,7 +614,7 @@ fun ServiceLogCard(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.ReceiptLong,
+                                imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)

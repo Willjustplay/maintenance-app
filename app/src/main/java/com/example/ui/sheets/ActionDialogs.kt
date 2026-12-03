@@ -363,7 +363,7 @@ fun AddEditEquipmentDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (isEdit && existing != null) {
+                    if (existing != null) {
                         onUpdateExisting(
                             existing.copy(
                                 name = name.trim(),

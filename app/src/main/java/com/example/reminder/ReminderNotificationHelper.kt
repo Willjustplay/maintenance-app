@@ -13,8 +13,11 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.domain.AgendaItem
+import com.example.domain.BillDebtSummary
 import com.example.domain.UpcomingTaskItem
 import com.example.domain.formatDueBadge
+import com.example.domain.formatRupiah
 
 object ReminderNotificationHelper {
     const val CHANNEL_ID = "rawatku_maintenance_reminders"
@@ -46,8 +49,13 @@ object ReminderNotificationHelper {
         }
     }
 
-    fun showDueReminderNotification(context: Context, dueItems: List<UpcomingTaskItem>): Boolean {
-        if (dueItems.isEmpty() || !hasNotificationPermission(context)) return false
+    fun showDueReminderNotification(
+        context: Context,
+        dueTasks: List<UpcomingTaskItem>,
+        dueBills: List<BillDebtSummary> = emptyList()
+    ): Boolean {
+        val totalCount = dueTasks.size + dueBills.size
+        if (totalCount == 0 || !hasNotificationPermission(context)) return false
         ensureChannel(context)
 
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
@@ -60,19 +68,27 @@ object ReminderNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val first = dueItems.first()
-        val title = if (dueItems.size == 1) {
-            "Pengingat Servis: ${first.equipment.name}"
-        } else {
-            "${dueItems.size} Jadwal Perawatan Perlu Perhatian"
+        val title = when {
+            totalCount == 1 && dueTasks.size == 1 -> "Pengingat Servis: ${dueTasks.first().equipment.name}"
+            totalCount == 1 && dueBills.size == 1 -> "Pengingat Tagihan: ${dueBills.first().bill.title}"
+            else -> "$totalCount Jadwal & Tagihan Perlu Perhatian"
         }
 
-        val body = if (dueItems.size == 1) {
-            "${first.task.title} • ${formatDueBadge(first.daysRemaining)}"
-        } else {
-            dueItems.take(3).joinToString("\n") {
-                "• ${it.equipment.name} (${it.task.title}) — ${formatDueBadge(it.daysRemaining)}"
+        val lines = buildList {
+            dueBills.forEach { b ->
+                val badge = b.daysRemaining?.let { formatDueBadge(it) } ?: ""
+                val amt = if (b.bill.installmentAmount > 0L) " (${formatRupiah(b.bill.installmentAmount)})" else ""
+                add("• [Tagihan] ${b.bill.title}$amt — $badge")
             }
+            dueTasks.forEach { t ->
+                add("• [Servis] ${t.equipment.name} (${t.task.title}) — ${formatDueBadge(t.daysRemaining)}")
+            }
+        }
+
+        val body = if (totalCount == 1) {
+            lines.first().removePrefix("• ")
+        } else {
+            lines.take(4).joinToString("\n")
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -93,7 +109,7 @@ object ReminderNotificationHelper {
         }
     }
 
-    fun showTestNotification(context: Context, nextTask: UpcomingTaskItem?): Boolean {
+    fun showTestNotification(context: Context, nextAgenda: AgendaItem?): Boolean {
         if (!hasNotificationPermission(context)) return false
         ensureChannel(context)
 
@@ -107,10 +123,17 @@ object ReminderNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val contentText = if (nextTask != null) {
-            "Jadwal terdekat: ${nextTask.equipment.name} (${nextTask.task.title}) — ${formatDueBadge(nextTask.daysRemaining)}."
-        } else {
-            "Notifikasi RawatKu aktif! Pengingat akan dikirim sebelum jadwal servis jatuh tempo."
+        val contentText = when (nextAgenda) {
+            is AgendaItem.Maintenance -> {
+                val t = nextAgenda.item
+                "Jadwal terdekat: ${t.equipment.name} (${t.task.title}) — ${formatDueBadge(t.daysRemaining)}."
+            }
+            is AgendaItem.BillDebt -> {
+                val b = nextAgenda.summary
+                val amt = if (b.bill.installmentAmount > 0L) " (${formatRupiah(b.bill.installmentAmount)})" else ""
+                "Tagihan terdekat: ${b.bill.title}$amt — ${formatDueBadge(nextAgenda.daysRemaining)}."
+            }
+            null -> "Notifikasi RawatKu aktif! Pengingat akan dikirim sebelum jadwal servis & tagihan jatuh tempo."
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)

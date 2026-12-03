@@ -23,6 +23,23 @@ enum class EquipmentCategory(
     }
 }
 
+enum class BillDebtType(
+    val id: String,
+    val labelId: String,
+    val shortLabel: String
+) {
+    INSTALLMENT("INSTALLMENT", "Cicilan Peralatan", "Cicilan"),
+    DEBT("DEBT", "Hutang Fleksibel", "Hutang"),
+    RECURRING_BILL("RECURRING_BILL", "Tagihan Rutin", "Tagihan");
+
+    companion object {
+        fun fromId(raw: String): BillDebtType =
+            entries.firstOrNull { it.id == raw } ?: RECURRING_BILL
+    }
+}
+
+val DefaultPaymentMethods = listOf("Transfer", "QRIS", "Tunai", "Autodebet", "Lainnya")
+
 @Entity(tableName = "equipment")
 data class EquipmentEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -57,7 +74,8 @@ data class MaintenanceTaskEntity(
     val nextDueKm: Int? = null,
     val estimatedCost: Long = 0L,
     val reminderDaysBefore: Int = 3,
-    val notes: String = ""
+    val notes: String = "",
+    val calendarEventId: Long? = null
 )
 
 @Entity(
@@ -89,6 +107,67 @@ data class ServiceLogEntity(
     val createdAtMillis: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "bill_debts",
+    foreignKeys = [
+        ForeignKey(
+            entity = EquipmentEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["linkedEquipmentId"],
+            onDelete = ForeignKey.SET_NULL
+        )
+    ],
+    indices = [Index(value = ["linkedEquipmentId"]), Index(value = ["nextDueDateMillis"])]
+)
+data class BillDebtEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val type: String,
+    val linkedEquipmentId: Long? = null,
+    val creditorOrProvider: String = "",
+    val totalAmount: Long? = null,
+    val installmentAmount: Long = 0L,
+    val totalInstallments: Int? = null,
+    val initialPaidAmount: Long = 0L,
+    val initialPaidCount: Int = 0,
+    val dueDayOfMonth: Int? = null,
+    val intervalMonths: Int = 1,
+    val nextDueDateMillis: Long? = null,
+    val reminderDaysBefore: Int = 3,
+    val isPaidOff: Boolean = false,
+    val calendarEventId: Long? = null,
+    val notes: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "bill_payments",
+    foreignKeys = [
+        ForeignKey(
+            entity = BillDebtEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["billDebtId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["billDebtId"]), Index(value = ["yearMonth"])]
+)
+data class BillPaymentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val billDebtId: Long,
+    val billTitle: String,
+    val billType: String,
+    val paymentDateMillis: Long,
+    val yearMonth: String,
+    val amount: Long,
+    val installmentNumber: Int? = null,
+    val paymentMethod: String = "Transfer",
+    val performedByName: String = "Saya",
+    val receiptImagePath: String? = null,
+    val notes: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
 @Entity(tableName = "household_settings")
 data class HouseholdSettingsEntity(
     @PrimaryKey val id: Int = 1,
@@ -98,5 +177,8 @@ data class HouseholdSettingsEntity(
     val monthlyTotalBudget: Long = 1_500_000L,
     val categoryBudgetsJson: String = "",
     val remindersEnabled: Boolean = true,
-    val reminderDaysCsv: String = "7,3,1"
+    val reminderDaysCsv: String = "7,3,1",
+    val calendarAutoSync: Boolean = false,
+    val selectedCalendarId: Long? = null,
+    val selectedCalendarName: String = ""
 )
